@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{csrfToken}}">
+    <title>Otellix × Laravel Go</title>
+    <style>
+        :root {
+            --bg: #fdfdfc; --fg: #1b1b18; --muted: #706f6c; --line: #e3e3e0; --card: #ffffff;
+            --accent: #f53003; --over: #b42318; --over-bg: #fef3f2;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0a0a0a; --fg: #ededec; --muted: #a1a09a; --line: #3e3e3a; --card: #161615;
+                --accent: #ff4433; --over: #fda29b; --over-bg: #2a1210;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+        code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .eyebrow { margin: 0; color: var(--accent); font-weight: 600; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase; }
+        h1 { margin: 0.25rem 0 0.5rem; font-size: 2rem; line-height: 1.2; }
+        h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+        .lead { margin: 0 0 1.5rem; color: var(--muted); }
+        .note { padding: 0.75rem 1rem; border: 1px dashed var(--line); border-radius: 0.5rem; color: var(--muted); font-size: 0.9rem; }
+        .who { display: flex; justify-content: space-between; align-items: center; margin: 1.5rem 0 0.75rem; }
+        form { margin: 0; }
+        button { padding: 0.7rem 1.1rem; border: 0; border-radius: 0.5rem; background: var(--fg); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
+        button:disabled { opacity: 0.5; cursor: wait; }
+        button.link { padding: 0; background: none; color: var(--muted); font-weight: normal; text-decoration: underline; }
+        .ask { display: flex; gap: 0.5rem; }
+        .ask input { flex: 1; min-width: 0; padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--card); color: var(--fg); font: inherit; }
+        .users { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+        .hint { color: var(--muted); font-size: 0.9rem; }
+        article { margin-top: 1rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 0.75rem; background: var(--card); }
+        .question { margin: 0 0 0.5rem; font-weight: 600; }
+        .answer { max-height: 18rem; margin: 0; overflow-y: auto; white-space: pre-wrap; }
+        .answer.streaming::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+        .meta { margin: 0.75rem 0 0; color: var(--muted); font-size: 0.85rem; }
+        .meta:empty { display: none; }
+        article.over { border-color: var(--over); background: var(--over-bg); }
+        article.over .meta { color: var(--over); font-weight: 600; }
+        footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; }
+        footer a { color: inherit; }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <p class="eyebrow">Otellix × Laravel Go</p>
+        <h1>Every user gets an LLM budget.</h1>
+        {{if .Budget}}
+            <p class="lead">Each user may spend <strong>{{.Budget}}</strong> on answers from {{.Model}}. Ask until yours runs out.</p>
+        {{else}}
+            <p class="lead">No budget is set, so users can spend without limit. Set <code>OTELLIX_USER_LIMIT</code> in <code>.env</code>.</p>
+        {{end}}
+    </header>
+
+    {{if .Fake}}
+        <p class="note">There's no <code>OPENAI_API_KEY</code>, so a fake model answers, priced as {{.Model}}. Otellix tracks and limits it as it would OpenAI.</p>
+    {{end}}
+
+    {{with .User}}
+        <div class="who">
+            <span>Signed in as <strong>{{.Name}}</strong></span>
+            <form method="POST" action="/sign-out">
+                {{csrfField}}
+                <button type="submit" class="link">Sign out</button>
+            </form>
+        </div>
+
+        <form id="ask" class="ask">
+            <input name="question" autocomplete="off" maxlength="500" required autofocus
+                   placeholder="Ask about OpenTelemetry or LLM bills, or ask for a long story">
+            <button type="submit">Ask</button>
+        </form>
+
+        <div id="answers" data-user="{{.Name}}"></div>
+    {{else}}
+        <section>
+            <h2>Sign in as</h2>
+            <div class="users">
+                {{range .Users}}
+                    <form method="POST" action="/sign-in/{{.ID}}">
+                        {{csrfField}}
+                        <button type="submit">{{.Name}}</button>
+                    </form>
+                {{end}}
+            </div>
+            <p class="hint">There are no passwords. Each user has a budget of their own.</p>
+        </section>
+    {{end}}
+
+    <footer>
+        <p>Built with <a href="https://github.com/oluwajubelo1/otellix">Otellix</a> and its <a href="https://github.com/oluwajubelo1/otellix/blob/main/docs/laravel-go.md">Laravel Go package</a>. To see who has spent what, run <code>go run . otellix:spend</code> with spend kept in Redis.</p>
+    </footer>
+</main>
+
+<script>
+    (function () {
+        var form = document.getElementById("ask");
+        if (!form) {
+            return;
+        }
+
+        var answers = document.getElementById("answers");
+        var user = answers.dataset.user;
+
+        function csrfToken() {
+            return document.querySelector('meta[name="csrf-token"]').content;
+        }
+
+        function when(iso) {
+            return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+        }
+
+        form.addEventListener("submit", async function (event) {
+            event.preventDefault();
+
+            var input = form.elements.question;
+            var button = form.querySelector("button");
+            var question = input.value.trim();
+            if (!question) {
+                return;
+            }
+            input.value = "";
+            button.disabled = true;
+
+            var item = document.createElement("article");
+            var asked = document.createElement("p");
+            var answer = document.createElement("p");
+            var meta = document.createElement("p");
+            asked.className = "question";
+            answer.className = "answer streaming";
+            meta.className = "meta";
+            asked.textContent = question;
+            item.append(asked, answer, meta);
+            answers.prepend(item);
+
+            function show(line) {
+                switch (line.type) {
+                case "token":
+                    answer.textContent += line.text;
+                    answer.scrollTop = answer.scrollHeight;
+                    break;
+                case "done":
+                    meta.textContent = line.cost + " charged to " + user + " · " +
+                        line.input_tokens + " tokens in, " + line.output_tokens + " out";
+                    break;
+                case "cutoff":
+                    item.classList.add("over");
+                    answer.textContent += " …";
+                    answer.scrollTop = answer.scrollHeight;
+                    meta.textContent = "✂ Cut off part way through: " + user + " has spent " + line.spent + " of " +
+                        line.limit + ". The budget resets " + when(line.resets_at) + ".";
+                    break;
+                case "refused":
+                    item.classList.add("over");
+                    answer.remove();
+                    meta.textContent = "429 Too Many Requests: " + user + " has spent " + line.spent + " of " +
+                        line.limit + ", so the model wasn't called. The budget resets " + when(line.resets_at) + ".";
+                    break;
+                case "error":
+                    item.classList.add("over");
+                    meta.textContent = line.text;
+                    break;
+                }
+            }
+
+            try {
+                var response = await fetch("/ask", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "X-CSRF-TOKEN": csrfToken(),
+                    },
+                    body: JSON.stringify({ question: question }),
+                });
+                if (response.status === 429) {
+                    show(await response.json());
+                    return;
+                }
+                if (!response.ok) {
+                    show({ type: "error", text: "The app answered " + response.status + "." });
+                    return;
+                }
+
+                var reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+                var buffered = "";
+                for (;;) {
+                    var chunk = await reader.read();
+                    if (chunk.done) {
+                        break;
+                    }
+                    buffered += chunk.value;
+                    var end;
+                    while ((end = buffered.indexOf("\n")) >= 0) {
+                        var line = buffered.slice(0, end);
+                        buffered = buffered.slice(end + 1);
+                        if (line) {
+                            show(JSON.parse(line));
+                        }
+                    }
+                }
+            } catch (error) {
+                show({ type: "error", text: "The answer stopped: " + error.message });
+            } finally {
+                answer.classList.remove("streaming");
+                button.disabled = false;
+                input.focus();
+            }
+        });
+    })();
+</script>
+</body>
+</html>
